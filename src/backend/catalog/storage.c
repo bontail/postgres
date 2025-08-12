@@ -286,7 +286,7 @@ RelationPreserveStorage(RelFileLocator rlocator, bool atCommit)
  * dropped.
  */
 void
-RelationTruncate(Relation rel, BlockNumber nblocks)
+RelationTruncate(Relation rel, BlockNumber nblocks, uint64* dropped_buffers_count)
 {
 	bool		fsm;
 	bool		vm;
@@ -419,7 +419,7 @@ RelationTruncate(Relation rel, BlockNumber nblocks)
 	 * longer exist after truncation is complete, and then truncate the
 	 * corresponding files on disk.
 	 */
-	smgrtruncate(RelationGetSmgr(rel), forks, nforks, old_blocks, blocks);
+	smgrtruncate(RelationGetSmgr(rel), forks, nforks, old_blocks, blocks, dropped_buffers_count);
 
 	END_CRIT_SECTION();
 
@@ -1075,7 +1075,8 @@ smgr_redo(XLogReaderState *record)
 		if (nforks > 0)
 		{
 			START_CRIT_SECTION();
-			smgrtruncate(reln, forks, nforks, old_blocks, blocks);
+            uint64 x = 0;
+			smgrtruncate(reln, forks, nforks, old_blocks, blocks, &x);
 			END_CRIT_SECTION();
 		}
 

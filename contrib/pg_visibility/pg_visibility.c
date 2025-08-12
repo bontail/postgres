@@ -434,8 +434,10 @@ pg_truncate_visibility_map(PG_FUNCTION_ARGS)
 		XLogFlush(lsn);
 	}
 
-	if (BlockNumberIsValid(block))
-		smgrtruncate(RelationGetSmgr(rel), &fork, 1, &old_block, &block);
+	if (BlockNumberIsValid(block)) {
+        uint64 x = 0;
+        smgrtruncate(RelationGetSmgr(rel), &fork, 1, &old_block, &block, &x);
+    }
 
 	END_CRIT_SECTION();
 	MyProc->delayChkptFlags &= ~(DELAY_CHKPT_START | DELAY_CHKPT_COMPLETE);
