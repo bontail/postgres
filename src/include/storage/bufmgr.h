@@ -275,7 +275,7 @@ extern void CreateAndCopyRelationData(RelFileLocator src_rlocator,
 extern void FlushDatabaseBuffers(Oid dbid);
 extern uint64 DropRelationBuffers(struct SMgrRelationData *smgr_reln,
 								ForkNumber *forkNum,
-								int nforks, BlockNumber *firstDelBlock);
+								int nforks, BlockNumber *nForkBlock, BlockNumber *firstDelBlock);
 extern void DropRelationsAllBuffers(struct SMgrRelationData **smgr_reln,
 									int nlocators);
 extern void DropDatabaseBuffers(Oid dbid);
@@ -284,6 +284,7 @@ extern void DropDatabaseBuffers(Oid dbid);
 	RelationGetNumberOfBlocksInFork(reln, MAIN_FORKNUM)
 
 extern bool BufferIsPermanent(Buffer buffer);
+extern bool HavePhantomPages(RelFileLocator rlocator, BlockNumber nBlock);
 extern XLogRecPtr BufferGetLSNAtomic(Buffer buffer);
 extern void BufferGetTag(Buffer buffer, RelFileLocator *rlocator,
 						 ForkNumber *forknum, BlockNumber *blknum);
