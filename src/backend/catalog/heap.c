@@ -3563,7 +3563,8 @@ RelationTruncateIndexes(Relation heapRelation)
 		/*
 		 * Now truncate the actual file (and discard buffers).
 		 */
-		RelationTruncate(currentIndex, 0);
+        uint64 x;
+		RelationTruncate(currentIndex, 0, &x);
 
 		/* Initialize the index and rebuild */
 		/* Note: we do not need to re-establish pkey setting */

@@ -927,7 +927,8 @@ spgvacuumscan(spgBulkDeleteState *bds)
 		BlockNumber lastBlock = num_pages - 1;
 
 		num_pages = bds->lastFilledBlock + 1;
-		RelationTruncate(index, num_pages);
+        uint64 x;
+		RelationTruncate(index, num_pages, &x);
 		bds->stats->pages_removed += lastBlock - bds->lastFilledBlock;
 		bds->stats->pages_deleted -= lastBlock - bds->lastFilledBlock;
 	}

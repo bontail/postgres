@@ -456,7 +456,7 @@ static IndexBulkDeleteResult *lazy_cleanup_one_index(Relation indrel,
 													 bool estimated_count,
 													 LVRelState *vacrel);
 static bool should_attempt_truncation(LVRelState *vacrel);
-static void lazy_truncate_heap(LVRelState *vacrel);
+static uint32 lazy_truncate_heap(LVRelState *vacrel, uint64* dropped_buffers_count);
 static BlockNumber count_nondeletable_pages(LVRelState *vacrel,
 											bool *lock_waiter_detected);
 static void dead_items_alloc(LVRelState *vacrel, int nworkers);
@@ -858,8 +858,14 @@ heap_vacuum_rel(Relation rel, VacuumParams *params,
 	vac_close_indexes(vacrel->nindexes, vacrel->indrels, NoLock);
 
 	/* Optionally truncate rel */
+    uint32 truncations_count = 0;
+    uint64 dropped_buffers_count = 0;
+    TimestampTz truncate_end = 0;
+    TimestampTz truncate_start = 0;
 	if (should_attempt_truncation(vacrel))
-		lazy_truncate_heap(vacrel);
+        truncate_start = GetCurrentTimestamp();
+		truncations_count = lazy_truncate_heap(vacrel, &dropped_buffers_count);
+        truncate_end = GetCurrentTimestamp();
 
 	/* Pop the error context stack */
 	error_context_stack = errcallback.previous;
@@ -1012,6 +1018,14 @@ heap_vacuum_rel(Relation rel, VacuumParams *params,
 							 vacrel->relnamespace,
 							 vacrel->relname,
 							 vacrel->num_index_scans);
+            long		truncate_secs_dur;
+            int			truncate_usecs_dur;
+            TimestampDifference(truncate_start, truncate_end, &truncate_secs_dur, &truncate_usecs_dur);
+            appendStringInfo(&buf, _("truncate: %u count, %d.%03d s, buffers scan for drop: %llu\n"),
+                             truncations_count,
+                             (int) truncate_secs_dur,
+                             truncate_usecs_dur / 1000,
+                             dropped_buffers_count);
 			appendStringInfo(&buf, _("pages: %u removed, %u remain, %u scanned (%.2f%% of total), %u eagerly scanned\n"),
 							 vacrel->removed_pages,
 							 new_rel_pages,
@@ -3196,13 +3210,14 @@ should_attempt_truncation(LVRelState *vacrel)
 /*
  * lazy_truncate_heap - try to truncate off any empty pages at the end
  */
-static void
-lazy_truncate_heap(LVRelState *vacrel)
+static uint32
+lazy_truncate_heap(LVRelState *vacrel, uint64* dropped_buffers_count)
 {
 	BlockNumber orig_rel_pages = vacrel->rel_pages;
 	BlockNumber new_rel_pages;
 	bool		lock_waiter_detected;
 	int			lock_retry;
+    uint32         truncations_count = 0;
 
 	/* Report that we are now truncating */
 	pgstat_progress_update_param(PROGRESS_VACUUM_PHASE,
@@ -3247,7 +3262,7 @@ lazy_truncate_heap(LVRelState *vacrel)
 				ereport(vacrel->verbose ? INFO : DEBUG2,
 						(errmsg("\"%s\": stopping truncate due to conflicting lock request",
 								vacrel->relname)));
-				return;
+				return truncations_count;
 			}
 
 			(void) WaitLatch(MyLatch,
@@ -3273,7 +3288,7 @@ lazy_truncate_heap(LVRelState *vacrel)
 			 * tuple density as existing ones, which is less unlikely.
 			 */
 			UnlockRelation(vacrel->rel, AccessExclusiveLock);
-			return;
+			return truncations_count;
 		}
 
 		/*
@@ -3289,13 +3304,14 @@ lazy_truncate_heap(LVRelState *vacrel)
 		{
 			/* can't do anything after all */
 			UnlockRelation(vacrel->rel, AccessExclusiveLock);
-			return;
+			return truncations_count;
 		}
 
 		/*
 		 * Okay to truncate.
 		 */
-		RelationTruncate(vacrel->rel, new_rel_pages);
+		RelationTruncate(vacrel->rel, new_rel_pages, dropped_buffers_count);
+        truncations_count++;
 
 		/*
 		 * We can release the exclusive lock as soon as we have truncated.
@@ -3320,6 +3336,7 @@ lazy_truncate_heap(LVRelState *vacrel)
 						orig_rel_pages, new_rel_pages)));
 		orig_rel_pages = new_rel_pages;
 	} while (new_rel_pages > vacrel->nonempty_pages && lock_waiter_detected);
+    return truncations_count;
 }
 
 /*

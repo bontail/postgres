@@ -4529,7 +4529,7 @@ BufferGetLSNAtomic(Buffer buffer)
  *		relation into buffers.
  * --------------------------------------------------------------------
  */
-void
+uint64
 DropRelationBuffers(SMgrRelation smgr_reln, ForkNumber *forkNum,
 					int nforks, BlockNumber *firstDelBlock)
 {
@@ -4550,7 +4550,7 @@ DropRelationBuffers(SMgrRelation smgr_reln, ForkNumber *forkNum,
 				DropRelationLocalBuffers(rlocator.locator, forkNum[j],
 										 firstDelBlock[j]);
 		}
-		return;
+		return 0;
 	}
 
 	/*
@@ -4600,7 +4600,7 @@ DropRelationBuffers(SMgrRelation smgr_reln, ForkNumber *forkNum,
 		for (j = 0; j < nforks; j++)
 			FindAndDropRelationBuffers(rlocator.locator, forkNum[j],
 									   nForkBlock[j], firstDelBlock[j]);
-		return;
+		return nBlocksToInvalidate;
 	}
 
 	for (i = 0; i < NBuffers; i++)
@@ -4642,6 +4642,7 @@ DropRelationBuffers(SMgrRelation smgr_reln, ForkNumber *forkNum,
 		if (j >= nforks)
 			UnlockBufHdr(bufHdr, buf_state);
 	}
+    return (uint64) NBuffers;
 }
 
 /* ---------------------------------------------------------------------
