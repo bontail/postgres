@@ -3291,6 +3291,15 @@ lazy_truncate_heap(LVRelState *vacrel, uint64* dropped_buffers_count)
 			return truncations_count;
 		}
 
+        if (HavePhantomPages(vacrel->rel->rd_locator, vacrel->rel_pages))
+        {
+            ereport(WARNING,
+                    (errmsg("found phantom pages on \"%s\" --- cannot execute vacuum",
+                            vacrel->relname)));
+            UnlockRelation(vacrel->rel, AccessExclusiveLock);
+            return 0;
+        }
+
 		/*
 		 * Scan backwards from the end to verify that the end pages actually
 		 * contain no tuples.  This is *necessary*, not optional, because
