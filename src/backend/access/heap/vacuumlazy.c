@@ -862,10 +862,11 @@ heap_vacuum_rel(Relation rel, VacuumParams *params,
     uint64 dropped_buffers_count = 0;
     TimestampTz truncate_end = 0;
     TimestampTz truncate_start = 0;
-	if (should_attempt_truncation(vacrel))
+	if (should_attempt_truncation(vacrel)) {
         truncate_start = GetCurrentTimestamp();
-		truncations_count = lazy_truncate_heap(vacrel, &dropped_buffers_count);
+        truncations_count = lazy_truncate_heap(vacrel, &dropped_buffers_count);
         truncate_end = GetCurrentTimestamp();
+    }
 
 	/* Pop the error context stack */
 	error_context_stack = errcallback.previous;
