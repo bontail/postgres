@@ -625,7 +625,8 @@ heapam_relation_set_new_filelocator(Relation rel,
 static void
 heapam_relation_nontransactional_truncate(Relation rel)
 {
-	RelationTruncate(rel, 0);
+    uint64 x;
+	RelationTruncate(rel, 0, &x);
 }
 
 static void
