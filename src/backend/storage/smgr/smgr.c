@@ -873,7 +873,7 @@ smgrnblocks_cached(SMgrRelation reln, ForkNumber forknum)
  */
 void
 smgrtruncate(SMgrRelation reln, ForkNumber *forknum, int nforks,
-			 BlockNumber *old_nblocks, BlockNumber *nblocks)
+			 BlockNumber *old_nblocks, BlockNumber *nblocks, uint64* dropped_buffers_count)
 {
 	int			i;
 
@@ -881,8 +881,7 @@ smgrtruncate(SMgrRelation reln, ForkNumber *forknum, int nforks,
 	 * Get rid of any buffers for the about-to-be-deleted blocks. bufmgr will
 	 * just drop them without bothering to write the contents.
 	 */
-	DropRelationBuffers(reln, forknum, nforks, nblocks);
-
+    *dropped_buffers_count += DropRelationBuffers(reln, forknum, nforks, old_nblocks, nblocks);
 	/*
 	 * Send a shared-inval message to force other backends to close any smgr
 	 * references they may have for this rel.  This is useful because they

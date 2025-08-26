@@ -90,6 +90,8 @@
  */
 #define BUF_DROP_FULL_SCAN_THRESHOLD		(uint64) (NBuffers / 32)
 
+#define PHANTOM_PAGES_CHECKING_RANGE 1000
+
 typedef struct PrivateRefCountEntry
 {
 	Buffer		buffer;
@@ -4508,6 +4510,56 @@ BufferGetLSNAtomic(Buffer buffer)
 	return lsn;
 }
 
+/*
+ * HavePhantomPages
+ *		Check if there are pages beyond the specified size if we are not InRecovery.
+ *		InRecovery mode we may not check phantom pages.
+ */
+bool
+HavePhantomPages(Relation rel, BlockNumber nBlock)
+{
+    BlockNumber curBlock;
+    BlockNumber endBlock;
+    SMgrRelation srel = RelationGetSmgr(rel);
+
+    if (InRecovery || RelFileLocatorBackendIsTemp(srel->smgr_rlocator))
+        return false;
+
+    endBlock = nBlock + PHANTOM_PAGES_CHECKING_RANGE;
+
+    for (curBlock = nBlock; curBlock < endBlock; curBlock++)
+    {
+        uint32		bufHash;	/* hash value for tag */
+        BufferTag	bufTag;		/* identity of requested block */
+        LWLock	   *bufPartitionLock;	/* buffer partition lock for it */
+        int			buf_id;
+        BufferDesc *bufHdr;
+
+        /* create a tag so we can lookup the buffer */
+        InitBufferTag(&bufTag, &srel->smgr_rlocator.locator, MAIN_FORKNUM, curBlock);
+
+        /* determine its hash code and partition lock ID */
+        bufHash = BufTableHashCode(&bufTag);
+        bufPartitionLock = BufMappingPartitionLock(bufHash);
+
+        /* Check that it is in the buffer pool. If not, do nothing. */
+        LWLockAcquire(bufPartitionLock, LW_SHARED);
+        buf_id = BufTableLookup(&bufTag, bufHash);
+        LWLockRelease(bufPartitionLock);
+
+        if (buf_id < 0)
+            continue;
+
+        bufHdr = GetBufferDescriptor(buf_id);
+
+        if (BufTagMatchesRelFileLocator(&bufHdr->tag, &srel->smgr_rlocator.locator) &&
+            BufTagGetForkNum(&bufHdr->tag) == MAIN_FORKNUM &&
+            bufHdr->tag.blockNum >= nBlock)
+            return true;
+    }
+
+    return false;
+}
 /* ---------------------------------------------------------------------
  *		DropRelationBuffers
  *
@@ -4529,14 +4581,13 @@ BufferGetLSNAtomic(Buffer buffer)
  *		relation into buffers.
  * --------------------------------------------------------------------
  */
-void
+uint64
 DropRelationBuffers(SMgrRelation smgr_reln, ForkNumber *forkNum,
-					int nforks, BlockNumber *firstDelBlock)
+					int nforks, BlockNumber *nForkBlock, BlockNumber *firstDelBlock)
 {
 	int			i;
 	int			j;
 	RelFileLocatorBackend rlocator;
-	BlockNumber nForkBlock[MAX_FORKNUM];
 	uint64		nBlocksToInvalidate = 0;
 
 	rlocator = smgr_reln->smgr_rlocator;
@@ -4550,36 +4601,11 @@ DropRelationBuffers(SMgrRelation smgr_reln, ForkNumber *forkNum,
 				DropRelationLocalBuffers(rlocator.locator, forkNum[j],
 										 firstDelBlock[j]);
 		}
-		return;
+		return 0;
 	}
 
-	/*
-	 * To remove all the pages of the specified relation forks from the buffer
-	 * pool, we need to scan the entire buffer pool but we can optimize it by
-	 * finding the buffers from BufMapping table provided we know the exact
-	 * size of each fork of the relation. The exact size is required to ensure
-	 * that we don't leave any buffer for the relation being dropped as
-	 * otherwise the background writer or checkpointer can lead to a PANIC
-	 * error while flushing buffers corresponding to files that don't exist.
-	 *
-	 * To know the exact size, we rely on the size cached for each fork by us
-	 * during recovery which limits the optimization to recovery and on
-	 * standbys but we can easily extend it once we have shared cache for
-	 * relation size.
-	 *
-	 * In recovery, we cache the value returned by the first lseek(SEEK_END)
-	 * and the future writes keeps the cached value up-to-date. See
-	 * smgrextend. It is possible that the value of the first lseek is smaller
-	 * than the actual number of existing blocks in the file due to buggy
-	 * Linux kernels that might not have accounted for the recent write. But
-	 * that should be fine because there must not be any buffers after that
-	 * file size.
-	 */
 	for (i = 0; i < nforks; i++)
 	{
-		/* Get the number of blocks for a relation's fork */
-		nForkBlock[i] = smgrnblocks_cached(smgr_reln, forkNum[i]);
-
 		if (nForkBlock[i] == InvalidBlockNumber)
 		{
 			nBlocksToInvalidate = InvalidBlockNumber;
@@ -4600,7 +4626,7 @@ DropRelationBuffers(SMgrRelation smgr_reln, ForkNumber *forkNum,
 		for (j = 0; j < nforks; j++)
 			FindAndDropRelationBuffers(rlocator.locator, forkNum[j],
 									   nForkBlock[j], firstDelBlock[j]);
-		return;
+		return nBlocksToInvalidate;
 	}
 
 	for (i = 0; i < NBuffers; i++)
@@ -4642,6 +4668,7 @@ DropRelationBuffers(SMgrRelation smgr_reln, ForkNumber *forkNum,
 		if (j >= nforks)
 			UnlockBufHdr(bufHdr, buf_state);
 	}
+    return (uint64) NBuffers;
 }
 
 /* ---------------------------------------------------------------------
@@ -5161,7 +5188,7 @@ RelationCopyStorageUsingBuffer(RelFileLocator srclocator,
 	 * relation before starting to copy block by block.
 	 */
 	memset(buf.data, 0, BLCKSZ);
-	smgrextend(smgropen(dstlocator, INVALID_PROC_NUMBER), forkNum, nblocks - 1,
+    smgrextend(smgropen(dstlocator, INVALID_PROC_NUMBER), forkNum, nblocks - 1,
 			   buf.data, true);
 
 	/* This is a bulk operation, so use buffer access strategies. */
