@@ -4516,12 +4516,13 @@ BufferGetLSNAtomic(Buffer buffer)
  *		InRecovery mode we may not check phantom pages.
  */
 bool
-HavePhantomPages(RelFileLocator rlocator, BlockNumber nBlock)
+HavePhantomPages(Relation rel, BlockNumber nBlock)
 {
     BlockNumber curBlock;
     BlockNumber endBlock;
+    SMgrRelation srel = RelationGetSmgr(rel);
 
-    if (InRecovery)
+    if (InRecovery || RelFileLocatorBackendIsTemp(srel->smgr_rlocator))
         return false;
 
     endBlock = nBlock + PHANTOM_PAGES_CHECKING_RANGE;
@@ -4535,7 +4536,7 @@ HavePhantomPages(RelFileLocator rlocator, BlockNumber nBlock)
         BufferDesc *bufHdr;
 
         /* create a tag so we can lookup the buffer */
-        InitBufferTag(&bufTag, &rlocator, MAIN_FORKNUM, curBlock);
+        InitBufferTag(&bufTag, &srel->smgr_rlocator.locator, MAIN_FORKNUM, curBlock);
 
         /* determine its hash code and partition lock ID */
         bufHash = BufTableHashCode(&bufTag);
@@ -4551,7 +4552,7 @@ HavePhantomPages(RelFileLocator rlocator, BlockNumber nBlock)
 
         bufHdr = GetBufferDescriptor(buf_id);
 
-        if (BufTagMatchesRelFileLocator(&bufHdr->tag, &rlocator) &&
+        if (BufTagMatchesRelFileLocator(&bufHdr->tag, &srel->smgr_rlocator.locator) &&
             BufTagGetForkNum(&bufHdr->tag) == MAIN_FORKNUM &&
             bufHdr->tag.blockNum >= nBlock)
             return true;
@@ -5187,7 +5188,7 @@ RelationCopyStorageUsingBuffer(RelFileLocator srclocator,
 	 * relation before starting to copy block by block.
 	 */
 	memset(buf.data, 0, BLCKSZ);
-	smgrextend(smgropen(dstlocator, INVALID_PROC_NUMBER), forkNum, nblocks - 1,
+    smgrextend(smgropen(dstlocator, INVALID_PROC_NUMBER), forkNum, nblocks - 1,
 			   buf.data, true);
 
 	/* This is a bulk operation, so use buffer access strategies. */

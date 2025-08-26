@@ -284,7 +284,7 @@ extern void DropDatabaseBuffers(Oid dbid);
 	RelationGetNumberOfBlocksInFork(reln, MAIN_FORKNUM)
 
 extern bool BufferIsPermanent(Buffer buffer);
-extern bool HavePhantomPages(RelFileLocator rlocator, BlockNumber nBlock);
+extern bool HavePhantomPages(Relation rel, BlockNumber nBlock);
 extern XLogRecPtr BufferGetLSNAtomic(Buffer buffer);
 extern void BufferGetTag(Buffer buffer, RelFileLocator *rlocator,
 						 ForkNumber *forknum, BlockNumber *blknum);
